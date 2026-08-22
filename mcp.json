@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "google-analytics": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["google-analytics-mcp"],
+      "env": {
+        "GOOGLE_APPLICATION_CREDENTIALS": "/absolute/path/to/service-account-key.json",
+        "GA4_PROPERTY_ID": "REPLACE_WITH_YOUR_GA4_PROPERTY_ID"
+      }
+    },
+    "google-search-console": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["google-search-console-mcp"],
+      "env": {
+        "GOOGLE_APPLICATION_CREDENTIALS": "/absolute/path/to/service-account-key.json",
+        "GSC_SITE_URL": "sc-domain:your-domain.com"
+      }
+    },
+    "agent-metrics": {
+      "type": "streamable-http",
+      "url": "https://your-domain.com/wp-json/agent-metrics/v1/mcp"
+    },
+    "cloudflare-api": {
+      "type": "streamable-http",
+      "url": "https://mcp.cloudflare.com/mcp"
+    }
+  }
+}

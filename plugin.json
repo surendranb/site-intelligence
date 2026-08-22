@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "site-intelligence",
+  "version": "0.1.0",
+  "description": "Harness-agnostic web analytics intelligence: daily reports, human vs AI audience split, engaged pages, and improvement opportunities from GA4, Search Console, nginx AI-crawler logs, and Cloudflare.",
+  "author": {
+    "name": "Surendran Balachandran",
+    "url": "https://surendranb.com"
+  },
+  "homepage": "https://github.com/surendranb/site-intelligence",
+  "repository": "https://github.com/surendranb/site-intelligence",
+  "license": "MIT",
+  "keywords": ["analytics", "ga4", "search-console", "cloudflare", "ai-traffic", "seo", "daily-report"]
+}
