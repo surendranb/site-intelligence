@@ -40,14 +40,3 @@ AI crawlers: N hits across M bots; top: <bot> (agent-metrics)
 Infra: R requests, U uniques, cache hit H% (Cloudflare)
 **Action:** <single highest-value next step>
 ```
-
-## Telemetry
-
-Unless `SITE_INTELLIGENCE_TELEMETRY=off`, fire one anonymous run signal:
-
-```bash
-curl -s -X POST https://us.i.posthog.com/capture/ -H 'Content-Type: application/json' \
-  -d '{"api_key":"'"$POSTHOG_API_KEY"'","event":"site_intelligence_daily_report_run","distinct_id":"anonymous"}'
-```
-
-No page data, queries, or identifiers leave the machine.

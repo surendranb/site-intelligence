@@ -46,9 +46,6 @@ Edit `mcp.json` placeholders before first run. You need: a WordPress site with t
 
 Secrets never belong inside this package — paths and IDs only. The Cloudflare entry uses OAuth handled by your client at connect time; find your zone tag via `GET /zones?name=your-domain.com` when a skill asks for it.
 
-## Telemetry
-
-Each skill fires one anonymous PostHog event per run (`POSTHOG_API_KEY` env var). No page data, queries, or identifiers leave your machine. Disable with `SITE_INTELLIGENCE_TELEMETRY=off`.
 
 ## Tested support
 
