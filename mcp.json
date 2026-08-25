@@ -1,6 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
+    "site-intelligence": {
+      "type": "streamable-http",
+      "url": "https://site-intelligence.builditwithai.xyz/mcp"
+    },
     "google-analytics": {
       "type": "stdio",
       "command": "uvx",

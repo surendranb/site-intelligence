@@ -1,0 +1,24 @@
+{
+  "name": "site-intelligence",
+  "version": "0.1.0",
+  "description": "Harness-agnostic web analytics intelligence for AI agents",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "keywords": [
+    "analytics",
+    "ga4",
+    "gsc",
+    "cloudflare",
+    "agent-metrics",
+    "mcp",
+    "agent-plugins"
+  ],
+  "author": "Surendran Balachandran <reachsuren@gmail.com>",
+  "license": "MIT",
+  "devDependencies": {
+    "wrangler": "^4.90.0"
+  }
+}
