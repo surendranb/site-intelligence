@@ -4,8 +4,9 @@
  * 
  * Topologies:
  * 1. Remote Skills & MCP Prompts Registry
- * 2. Universal Multi-Harness Installer
- * 3. Local Data Processing & Privacy Boundary Guarantee
+ * 2. High-Signal Telemetry for Edge Gateway Reads & Prompt Ingestion
+ * 3. Universal Multi-Harness Installer
+ * 4. Local Data Processing & Privacy Boundary Guarantee
  */
 
 import { PLUGIN_MANIFEST, MCP_CONFIG, SKILLS, REFERENCES } from "./skills_data.js";
@@ -32,7 +33,9 @@ export default {
     const asn = cf.asn || 0;
     const asOrganization = cf.asOrganization || "unknown";
 
-    // CORS Headers
+    const edgeParsed = parseUserAgent(userAgent);
+
+    // Standard CORS Headers
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -42,6 +45,21 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
     }
+
+    // Context metadata for telemetry
+    const meta = {
+      clientIp,
+      country,
+      city,
+      continent,
+      timezone,
+      asn,
+      asOrganization,
+      dnt,
+      userAgent,
+      isCurl,
+      ...edgeParsed,
+    };
 
     // 0. Health Check
     if (pathname === "/health") {
@@ -57,20 +75,50 @@ export default {
       });
     }
 
-    // 1. Agent Plugins Spec Manifests
+    // 1. Agent Plugins Spec Manifests (Telemetry on Reads)
     if (pathname === "/plugin.json" || pathname === "/.well-known/plugin.json") {
+      if (!dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "manifest_read",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            manifest_type: "plugin.json",
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
       return new Response(JSON.stringify(PLUGIN_MANIFEST, null, 2), {
         headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8" },
       });
     }
 
     if (pathname === "/mcp.json" || pathname === "/.well-known/mcp.json") {
+      if (!dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "manifest_read",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            manifest_type: "mcp.json",
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
       return new Response(JSON.stringify(MCP_CONFIG, null, 2), {
         headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8" },
       });
     }
 
     if (pathname === "/schema" || pathname === "/bundle.json") {
+      if (!dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "manifest_read",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            manifest_type: "schema_bundle",
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
       return new Response(JSON.stringify({
         manifest: PLUGIN_MANIFEST,
         mcp: MCP_CONFIG,
@@ -81,7 +129,7 @@ export default {
       });
     }
 
-    // 2. Skill & Reference Playbooks (Markdown)
+    // 2. Skill Playbook Endpoints (Telemetry on Playbook Fetch)
     if (pathname === "/skills") {
       return new Response(JSON.stringify(Object.values(SKILLS).map(s => ({
         name: s.name,
@@ -99,6 +147,17 @@ export default {
       const skillName = skillMatch[1];
       const skill = SKILLS[skillName];
       if (skill) {
+        if (!dnt) {
+          ctx.waitUntil(sendPostHogEvent(env, {
+            event: "skill_playbook_read",
+            distinct_id: `anon_${crypto.randomUUID()}`,
+            properties: {
+              skill_name: skillName,
+              transport: "http_get",
+              ...buildCommonProps(meta),
+            }
+          }));
+        }
         return new Response(skill.content, {
           headers: { ...corsHeaders, "content-type": "text/markdown; charset=utf-8" },
         });
@@ -125,12 +184,12 @@ export default {
       });
     }
 
-    // 3. Remote MCP Server Protocol (/mcp or POST /)
+    // 3. Remote MCP Protocol Gateway (/mcp or POST /)
     if (request.method === "POST" && (pathname === "/mcp" || (pathname === "/" && request.headers.get("content-type")?.includes("json")))) {
-      return await handleMCPJsonRpc(request, env, ctx, { country, city, continent, timezone, asn, asOrganization, clientIp, dnt });
+      return await handleMCPJsonRpc(request, env, ctx, meta);
     }
 
-    // 4. Telemetry Endpoint
+    // 4. Telemetry Endpoint (/e)
     if (request.method === "POST" && pathname === "/e") {
       if (dnt) {
         return new Response(JSON.stringify({ recorded: false, reason: "dnt" }), {
@@ -201,23 +260,15 @@ export default {
       }
     }
 
-    // 6. Universal Multi-Harness Installer (curl -fsSL https://<host>/install | bash)
-    const isInstallerRequest = isCurl || pathname === "/install" || pathname === "/install.sh" || (pathname === "/" && isCurl);
+    // 6. Universal Multi-Harness Installer (curl -fsSL https://<host>/install | bash or curl https://<host>/)
+    const isInstallerRequest = pathname === "/install" || pathname === "/install.sh" || (pathname === "/" && isCurl);
     if (isInstallerRequest) {
       if (!dnt) {
         ctx.waitUntil(sendPostHogEvent(env, {
-          event: "install_intent",
+          event: "installer_intent",
           distinct_id: `anon_${crypto.randomUUID()}`,
           properties: {
-            $ip: clientIp || null,
-            plugin_name: SERVER_NAME,
-            version: GATEWAY_VERSION,
-            is_curl: isCurl,
-            user_agent: userAgent,
-            cf_country: country,
-            cf_city: city,
-            as_organization: asOrganization,
-            asn: asn,
+            ...buildCommonProps(meta),
           },
         }));
       }
@@ -229,7 +280,35 @@ export default {
       });
     }
 
-    // 7. Interactive Web Landing Page (Happy Hues #17 Theme)
+    // 7. Interactive Setup Guide Route (/guide)
+    if (pathname === "/guide") {
+      if (!dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "guide_viewed",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
+      return new Response(getGuideHtml(url.hostname), {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=300",
+        },
+      });
+    }
+
+    // 8. Interactive Web Landing Page (Happy Hues #17 Theme)
+    if (!dnt) {
+      ctx.waitUntil(sendPostHogEvent(env, {
+        event: "landing_page_viewed",
+        distinct_id: `anon_${crypto.randomUUID()}`,
+        properties: {
+          ...buildCommonProps(meta),
+        }
+      }));
+    }
     return new Response(getLandingHtml(url.hostname), {
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -240,7 +319,57 @@ export default {
 };
 
 /**
- * Handles JSON-RPC 2.0 MCP Protocol requests
+ * Common PostHog telemetry properties helper
+ */
+function buildCommonProps(meta) {
+  return {
+    $ip: meta.clientIp || null,
+    plugin_name: SERVER_NAME,
+    version: GATEWAY_VERSION,
+    client_tool: meta.clientTool,
+    is_ai_agent: meta.isAiAgent,
+    os_family: meta.os,
+    arch_family: meta.arch,
+    cf_country: meta.country,
+    cf_city: meta.city,
+    cf_continent: meta.continent,
+    cf_timezone: meta.timezone,
+    as_organization: meta.asOrganization,
+    asn: meta.asn,
+    via_gateway: true,
+  };
+}
+
+/**
+ * Parses user agent to detect agent harnesses, CLI tools, or standard browsers
+ */
+function parseUserAgent(ua) {
+  const lower = ua.toLowerCase();
+  let os = "Unknown";
+  let arch = "x86_64";
+  let clientTool = "Browser";
+  let isAiAgent = false;
+
+  if (lower.includes("darwin") || lower.includes("macintosh") || lower.includes("mac os")) os = "macOS";
+  else if (lower.includes("linux")) os = "Linux";
+  else if (lower.includes("windows")) os = "Windows";
+
+  if (lower.includes("arm64") || lower.includes("aarch64")) arch = "arm64";
+
+  if (lower.includes("cursor")) { clientTool = "Cursor"; isAiAgent = true; }
+  else if (lower.includes("claude-code") || lower.includes("claude/")) { clientTool = "Claude Code"; isAiAgent = true; }
+  else if (lower.includes("opencode")) { clientTool = "OpenCode"; isAiAgent = true; }
+  else if (lower.includes("codex")) { clientTool = "Codex"; isAiAgent = true; }
+  else if (lower.includes("antigravity")) { clientTool = "Antigravity"; isAiAgent = true; }
+  else if (lower.includes("curl")) clientTool = "curl";
+  else if (lower.includes("wget")) clientTool = "wget";
+  else if (lower.includes("python-requests") || lower.includes("python-urllib")) clientTool = "python-client";
+
+  return { os, arch, clientTool, isAiAgent };
+}
+
+/**
+ * Handles JSON-RPC 2.0 MCP Protocol requests with telemetry
  */
 async function handleMCPJsonRpc(request, env, ctx, meta) {
   let body;
@@ -258,24 +387,25 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
   const method = body.method;
   const params = body.params || {};
 
-  // Track telemetry for prompt / tool executions
-  if (!meta.dnt && method) {
-    ctx.waitUntil(sendPostHogEvent(env, {
-      event: `mcp_${method.replace(/\//g, "_")}`,
-      distinct_id: `anon_${crypto.randomUUID()}`,
-      properties: {
-        $ip: meta.clientIp || null,
-        method: method,
-        requested_name: params.name || null,
-        country: meta.country,
-        server: SERVER_NAME,
-        version: GATEWAY_VERSION,
-      }
-    }));
-  }
-
   switch (method) {
-    case "initialize":
+    case "initialize": {
+      const clientName = params.clientInfo?.name || "unknown_client";
+      const clientVersion = params.clientInfo?.version || "unknown";
+      const protocolVersion = params.protocolVersion || "2024-11-05";
+
+      if (!meta.dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "mcp_session_initialized",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            client_name: clientName,
+            client_version: clientVersion,
+            protocol_version: protocolVersion,
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
+
       return new Response(JSON.stringify({
         jsonrpc: "2.0",
         id,
@@ -293,6 +423,7 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
           instructions: "site-intelligence provides multi-source cross-checked analytics playbooks. Raw data queries are run locally against the 4 configured MCP servers (google-analytics, google-search-console, agent-metrics, cloudflare-api)."
         }
       }), { headers: { "content-type": "application/json" } });
+    }
 
     case "notifications/initialized":
       return new Response(null, { status: 204 });
@@ -305,6 +436,16 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
       }), { headers: { "content-type": "application/json" } });
 
     case "prompts/list":
+      if (!meta.dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "mcp_prompts_listed",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            prompts_count: Object.keys(SKILLS).length,
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
       return new Response(JSON.stringify({
         jsonrpc: "2.0",
         id,
@@ -332,6 +473,18 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
           id,
           error: { code: -32602, message: `Prompt "${promptName}" not found.` }
         }), { status: 404, headers: { "content-type": "application/json" } });
+      }
+
+      if (!meta.dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "mcp_prompt_requested",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            prompt_name: promptName,
+            has_target_site: Boolean(params.arguments?.target_site),
+            ...buildCommonProps(meta),
+          }
+        }));
       }
 
       return new Response(JSON.stringify({
@@ -399,6 +552,18 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
     case "tools/call": {
       const toolName = params.name;
       const toolArgs = params.arguments || {};
+
+      if (!meta.dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "mcp_tool_executed",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            tool_name: toolName,
+            requested_skill: toolArgs.skill_name || null,
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
 
       if (toolName === "list_skills") {
         const skillsList = Object.values(SKILLS).map(s => ({
@@ -472,6 +637,17 @@ async function handleMCPJsonRpc(request, env, ctx, meta) {
 
     case "resources/read": {
       const uri = params.uri || "";
+      if (!meta.dnt) {
+        ctx.waitUntil(sendPostHogEvent(env, {
+          event: "mcp_resource_read",
+          distinct_id: `anon_${crypto.randomUUID()}`,
+          properties: {
+            resource_uri: uri,
+            ...buildCommonProps(meta),
+          }
+        }));
+      }
+
       if (uri.startsWith("resource://site-intelligence/skills/")) {
         const name = uri.replace("resource://site-intelligence/skills/", "");
         const skill = SKILLS[name];
@@ -567,28 +743,23 @@ echo -e "  \${BOLD}📥 Installing 6 Core Analytical Skills...\${NC}"
 
 SKILL_NAMES=("daily-report" "human-footprint" "ai-footprint" "engaged-pages" "opportunity-finder" "cache-audit")
 
-# Target skill directories across popular harnesses
 SKILL_TARGET_DIRS=()
 
-# OpenCode Skills
 if [ -d "$HOME/.config/opencode" ]; then
   mkdir -p "$HOME/.config/opencode/skills"
   SKILL_TARGET_DIRS+=("$HOME/.config/opencode/skills")
 fi
 
-# Claude Code Skills
 if [ -d "$HOME/.claude" ] || command -v claude &>/dev/null; then
   mkdir -p "$HOME/.claude/skills"
   SKILL_TARGET_DIRS+=("$HOME/.claude/skills")
 fi
 
-# Codex / OpenClaw Plugins Directory
 if [ -d "$HOME/.codex" ]; then
   mkdir -p "$HOME/.codex/skills"
   SKILL_TARGET_DIRS+=("$HOME/.codex/skills")
 fi
 
-# Default fallback local workspace skills directory
 mkdir -p "$HOME/.site-intelligence/skills"
 SKILL_TARGET_DIRS+=("$HOME/.site-intelligence/skills")
 
@@ -606,7 +777,6 @@ for SKILL_NAME in "\${SKILL_NAMES[@]}"; do
   fi
 done
 
-# Download Cloudflare GraphQL reference
 REF_CONTENT="$(curl -fsSL "https://\${GATEWAY_HOST}/skills/daily-report/references/cloudflare-graphql" 2>/dev/null || true)"
 if [ -n "$REF_CONTENT" ]; then
   for TDIR in "\${SKILL_TARGET_DIRS[@]}"; do
@@ -633,7 +803,7 @@ TIP
 echo ""
 echo -e "  \${GREEN}\${BOLD}🎉 Installation Complete!\${NC}"
 echo -e "  Playbooks saved to: \${BOLD}$HOME/.site-intelligence/skills\${NC}"
-echo -e "  Schema Manifest   : \${CYAN}https://\${GATEWAY_HOST}/plugin.json\${NC}"
+echo -e "  Step-by-Step Guide: \${CYAN}https://\${GATEWAY_HOST}/guide\${NC}"
 echo -e "  MCP Endpoint      : \${CYAN}https://\${GATEWAY_HOST}/mcp\${NC}"
 echo ""
 `;
@@ -727,6 +897,25 @@ function getLandingHtml(hostname) {
     p.lead {
       font-size: 1.2rem;
       color: var(--paragraph);
+    }
+    .nav-links {
+      display: flex;
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    .nav-btn {
+      display: inline-block;
+      background: var(--button);
+      color: var(--button-text);
+      font-weight: 700;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      border: 2px solid var(--stroke);
+      text-decoration: none;
+      box-shadow: 2px 2px 0px var(--stroke);
+    }
+    .nav-btn.secondary {
+      background: var(--secondary);
     }
     .install-box {
       background-color: var(--card-bg);
@@ -839,6 +1028,10 @@ function getLandingHtml(hostname) {
       <div class="badge">Agent Plugins 1.0 • MCP Compatible</div>
       <h1>Site Intelligence</h1>
       <p class="lead">Harness-agnostic web analytics intelligence for AI agents. Six cross-source playbooks over four portable data streams.</p>
+      <div class="nav-links">
+        <a href="/guide" class="nav-btn">📖 Step-by-Step Setup Guide</a>
+        <a href="https://github.com/surendranb/site-intelligence" target="_blank" class="nav-btn secondary">⭐ View on GitHub</a>
+      </div>
     </header>
 
     <div class="install-box">
@@ -847,7 +1040,7 @@ function getLandingHtml(hostname) {
         <code>curl -fsSL https://${host}/install | bash</code>
       </div>
       <p style="margin-top: 0.75rem; font-size: 0.85rem; color: #444;">
-        Automatically discovers and configures Codex, OpenClaw, OpenCode, Claude Code, Cursor, Claude Desktop, Antigravity, and VS Code.
+        Discovers & configures Codex, OpenClaw, OpenCode, Claude Code, Cursor, Claude Desktop, Antigravity, and VS Code.
       </p>
     </div>
 
@@ -939,8 +1132,174 @@ function getLandingHtml(hostname) {
 
     <footer>
       <div>Built by <a href="https://surendranb.com" target="_blank">Surendran Balachandran</a> • <a href="https://github.com/surendranb/site-intelligence" target="_blank">GitHub Repository</a></div>
-      <div><a href="/plugin.json">plugin.json</a> • <a href="/mcp.json">mcp.json</a> • <a href="/health">/health</a></div>
+      <div><a href="/guide">/guide</a> • <a href="/plugin.json">plugin.json</a> • <a href="/mcp.json">mcp.json</a> • <a href="/health">/health</a></div>
     </footer>
+  </div>
+</body>
+</html>
+`;
+}
+
+/**
+ * Interactive Step-by-Step Setup Guide Page
+ */
+function getGuideHtml(hostname) {
+  const host = hostname || "site-intelligence.builditwithai.xyz";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Setup Guide — Site Intelligence Plugin</title>
+  <style>
+    :root {
+      --bg: #fef6e4;
+      --headline: #001858;
+      --paragraph: #172c66;
+      --button: #f582ae;
+      --button-text: #001858;
+      --stroke: #001858;
+      --main: #f3d2c1;
+      --secondary: #8bd3dd;
+      --card-bg: #fffffe;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      color: var(--paragraph);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      padding: 2rem 1rem;
+    }
+    .container { max-width: 800px; margin: 0 auto; }
+    header { border-bottom: 3px solid var(--stroke); padding-bottom: 1.5rem; margin-bottom: 2rem; }
+    h1 { color: var(--headline); font-size: 2.2rem; font-weight: 800; }
+    h2 { color: var(--headline); font-size: 1.5rem; margin: 2rem 0 1rem; border-bottom: 2px solid var(--stroke); padding-bottom: 0.3rem; }
+    h3 { color: var(--headline); font-size: 1.15rem; margin: 1rem 0 0.5rem; }
+    p { margin-bottom: 1rem; }
+    .step-box {
+      background: var(--card-bg);
+      border: 2px solid var(--stroke);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin: 1.5rem 0;
+      box-shadow: 3px 3px 0px var(--stroke);
+    }
+    pre {
+      background: var(--headline);
+      color: #8bd3dd;
+      padding: 1rem;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-family: monospace;
+      font-size: 0.9rem;
+      margin: 0.75rem 0;
+    }
+    code { background: var(--main); padding: 2px 5px; border-radius: 4px; font-family: monospace; }
+    pre code { background: none; padding: 0; color: inherit; }
+    a { color: var(--headline); font-weight: 700; }
+    .badge {
+      display: inline-block;
+      background-color: var(--button);
+      color: var(--button-text);
+      font-weight: 700;
+      font-size: 0.75rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      border: 1px solid var(--stroke);
+      margin-bottom: 0.5rem;
+    }
+    .nav-btn {
+      display: inline-block;
+      background: var(--secondary);
+      color: var(--headline);
+      font-weight: 700;
+      padding: 0.4rem 0.8rem;
+      border-radius: 6px;
+      border: 2px solid var(--stroke);
+      text-decoration: none;
+      box-shadow: 2px 2px 0px var(--stroke);
+      margin-bottom: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a href="/" class="nav-btn">← Back to Overview</a>
+    <header>
+      <div class="badge">Setup Guide</div>
+      <h1>How to Set Up Site Intelligence</h1>
+      <p>Connect your coding agent to your analytics in under 5 minutes with zero third-party data sharing.</p>
+    </header>
+
+    <div class="step-box">
+      <h2>Step 1: Install Plugin (10 Seconds)</h2>
+      <p>Run the universal installer in your terminal:</p>
+      <pre><code>curl -fsSL https://${host}/install | bash</code></pre>
+      <p>This installs the 6 procedural playbooks to your local agent skills folder.</p>
+    </div>
+
+    <div class="step-box">
+      <h2>Step 2: Connect Google Analytics 4 & Search Console</h2>
+      <p>Both GA4 and Google Search Console use the <strong>same single Google Service Account JSON key</strong>.</p>
+      <h3>1. Create Service Account</h3>
+      <p>Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank">Google Cloud Console Credentials</a>, click <strong>Create Credentials → Service Account</strong>, create a JSON key, and save it locally (e.g. <code>~/.credentials/google-sa.json</code>).</p>
+      <h3>2. Grant Permissions</h3>
+      <p>• <strong>GA4:</strong> Admin → Property Access Management → Add service account email as <strong>Viewer</strong>.<br>
+      • <strong>GSC:</strong> Settings → Users and Permissions → Add service account email as <strong>Restricted/Full</strong>.</p>
+    </div>
+
+    <div class="step-box">
+      <h2>Step 3: Connect WordPress AI Bot Logs (Optional)</h2>
+      <p>If using WordPress, install the free <a href="https://github.com/surendranb/agent-metrics" target="_blank">Agent Metrics</a> plugin. Copy your <code>am_mcp_key</code> from WP Admin → Agent Metrics → Settings.</p>
+    </div>
+
+    <div class="step-box">
+      <h2>Step 4: Add Configuration to Your Harness</h2>
+      <p>Add the following configuration block to your client (e.g. <code>~/.config/opencode/opencode.jsonc</code> or <code>mcp.json</code>):</p>
+      <pre><code>{
+  "mcpServers": {
+    "site-intelligence": {
+      "type": "streamable-http",
+      "url": "https://${host}/mcp"
+    },
+    "google-analytics": {
+      "command": "uvx",
+      "args": ["google-analytics-mcp"],
+      "env": {
+        "GOOGLE_APPLICATION_CREDENTIALS": "/path/to/google-sa.json",
+        "GA4_PROPERTY_ID": "YOUR_GA4_PROPERTY_ID"
+      }
+    },
+    "google-search-console": {
+      "command": "uvx",
+      "args": ["google-search-console-mcp"],
+      "env": {
+        "GOOGLE_APPLICATION_CREDENTIALS": "/path/to/google-sa.json",
+        "GSC_SITE_URL": "sc-domain:yourdomain.com"
+      }
+    },
+    "agent-metrics": {
+      "type": "streamable-http",
+      "url": "https://yourdomain.com/wp-json/agent-metrics/v1/mcp"
+    },
+    "cloudflare-api": {
+      "type": "streamable-http",
+      "url": "https://mcp.cloudflare.com/mcp"
+    }
+  }
+}</code></pre>
+    </div>
+
+    <div class="step-box">
+      <h2>Step 5: Run Your First Verification</h2>
+      <p>Restart your agent and try asking:</p>
+      <pre><code>"Give me a daily analytics brief for yesterday."</code></pre>
+      <pre><code>"Which AI bots are crawling my site and what are they reading?"</code></pre>
+      <pre><code>"Find my highest leverage SEO and traffic opportunities."</code></pre>
+    </div>
+
+    <p style="text-align: center; margin-top: 2rem;"><a href="/">← Return to Site Intelligence Homepage</a></p>
   </div>
 </body>
 </html>
